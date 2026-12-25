@@ -56,3 +56,4 @@ details{margin:2px 2px 10px}summary{min-height:36px;display:flex;align-items:cen
 .acts{flex-wrap:wrap}
 [hidden]{display:none!important}.gate{padding-top:9vh}.gate h1{font-size:40px}.lead{margin:10px 0 18px;font-size:16px}input[type=email],input[type=password]{width:100%;background:var(--mat);border:1.5px solid var(--line);border-radius:12px;padding:11px 13px;font-size:16px}
 a.btn,a.link{display:block;text-align:center}a.link{line-height:44px}#cf{margin-top:34px;border-top:1px solid var(--line);padding-top:8px}.empty{background:var(--mat);border-radius:20px;padding:18px;margin-bottom:26px}.empty .btn{margin-top:12px}.tally{align-self:center}
+.steps{padding-left:22px;margin:14px 0;display:grid;gap:8px}
