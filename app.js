@@ -1,192 +1,130 @@
-const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s),view=$('#view');
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-let st=null,posts=[],off=0,tab='cam',stream=null,facing='environment',run=0,tick=null,onPhoto=null,locating=false,ev=null,draft={type:'push',cap:''},signup=true,busy=false;
-const now=()=>Date.now()+off,A=()=>st?.active,ts=s=>+new Date(s);
-const invite=()=>/^#[a-z0-9]{12}$/.test(location.hash)?location.hash.slice(1):'';
-const people=()=>st.group?.members||[],who=id=>id===st.me.id?{...st.me,name:'Mày'}:people().find(m=>m.id===id);
-const path=(id,k,u=st.me.id)=>`${u}/${id}/${k}.jpg`;
-const stat=m=>stats(posts,m,m.joined_at?ts(m.joined_at):ts(st.me.created_at),now());
-const setsOf=()=>{const s=jget('spell-sets');return s&&s.id===A()?.id?s.sets:[]},putSets=s=>jset('spell-sets',{id:A().id,sets:s});
-const av=m=>`<span class="av" style="background:${COLORS[m.color]||COLORS[0]}">${esc([...m.name][0].toUpperCase())}</span>`;
-const hm=t=>new Date(t).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'});
-const day=t=>sameDay(t,now())?'Hôm nay':sameDay(t,addDays(now(),-1))?'Hôm qua':new Date(t).toLocaleDateString('vi-VN',{weekday:'long',day:'numeric',month:'numeric'});
-let tt;function toast(s){const e=$('#toast');e.textContent=s;e.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('on'),4200)}
-function sheet(h){const d=$('#sheet');d.innerHTML=h;if(!d.open)d.showModal()}
-const shut=()=>$('#sheet').open&&$('#sheet').close();
+// Khung app: chuyển màn hình, tấm trượt lên, toast, mọi nút bấm, giữ dữ liệu mới.
+const view=$('#view'),app=$('#app'),heat=$('#heat');
+let tab='home',ticker=null,toastT=null,onShut=null,busy=false;
+const setHeat=h=>heat.style.setProperty('--h',Math.max(0,Math.min(1,h)).toFixed(3));
+const SCREENS={home:homeScreen,group:groupScreen,train:trainScreen,me:meScreen};
+const sliding=()=>!!$('.slide.held,.slide.armed');
+
+function render(toTop){clearInterval(ticker);ticker=null;stopCam();lazy.disconnect();
+ const at=stage(),out=!!at||!S.ready,s=at?{full:1,...WEL[at]()}:!S.ready?(S.failed?errorScreen():loadingScreen()):SCREENS[tab]();
+ const live=!out&&tab==='train'&&S.active&&!S.active.ended&&elapsed()<=OPEN_MAX,bar=!out&&(tab!=='train'||live);
+ view.className='view'+(s.full?' full':'');view.innerHTML=s.html;heat.dataset.from=s.from||'bottom';setHeat(s.heat);
+ heat.classList.remove('burst');if(s.burst){void heat.offsetWidth;heat.classList.add('burst')}
+ $('#nav').hidden=!bar;app.classList.toggle('tabbed',bar);if(bar)$('#nav').innerHTML=tabs();
+ s.bind?.();hydrate(view);if(toTop)view.scrollTop=0;fade();if(at==='join'&&W.peek===undefined)peek();
+ if(!out&&tab==='home'&&S.active&&!S.active.ended)ticker=setInterval(()=>{const e=$('#mini');if(e)e.textContent=clock(elapsed())},1e3)}
+function hold(){const y=view.scrollTop,sc=$$('.chips.row,.setpills,.friends',view).map(e=>e.scrollLeft),f=document.activeElement,key=f&&view.contains(f)&&[...f.attributes].filter(a=>a.name.startsWith('data-')||a.name==='id').map(a=>a.name==='id'?'#'+CSS.escape(a.value):`[${a.name}="${CSS.escape(a.value)}"]`)[0];
+ render();view.scrollTop=y;$$('.chips.row,.setpills,.friends',view).forEach((e,i)=>e.scrollLeft=sc[i]||0);if(key)$(key,view)?.focus({preventScroll:true});fade()}
+function tabs(){const live=S.active&&!S.active.ended;return `<div class="tabs">${[['home','Hôm nay','home'],['group','Nhóm','group'],['train','Tập','bar'],['me','Tao','me']].map(([k,l,i])=>`<button data-tab="${k}" class="${k==='train'?'act':''} ${k==='train'&&live?'live':''}" ${tab===k?'aria-current="page"':''}>${k==='train'?`<span class="disc">${ico(i)}</span>`:ico(i)}<span>${l}</span></button>`).join('')}</div>`}
+// Cuộn xuống thì ánh sáng lùi lại, để phần đọc luôn tối và rõ.
+function fade(){const y=view.scrollTop,q=heat.dataset.from==='top'?Math.max(0,1-y/260):Math.max(.1,1-y/280);heat.style.opacity=q;app.style.setProperty('--veil',tab==='train'?0:tab==='home'?Math.min(1,y/160):1)}
+view.addEventListener('scroll',fade,{passive:true});
+function go(t){tab=t;if(t==='me')month=0;if(t==='home')S.more=5;render(true);if(!stage())try{history.replaceState(null,'','#'+(t==='train'?'live':t))}catch{}view.focus({preventScroll:true});if(t==='home'||t==='group')setTimeout(poll)}
+function sheet(html,closed){const d=$('#sheet');d.innerHTML=html;onShut=closed||null;if(!d.open)d.showModal();if(!d.contains(document.activeElement)||document.activeElement.tagName!=='INPUT')d.focus();d.scrollTop=0;hydrate(d)}
+const shut=()=>{const d=$('#sheet');if(d.open){onShut=null;d.close()}};
+$('#sheet').addEventListener('close',()=>{const f=onShut;onShut=null;f?.()});
+$('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet'){const r=e.target.getBoundingClientRect();if(e.clientY<r.top||e.clientX<r.left||e.clientX>r.right)e.target.close()}});
+function toast(t,undo){const e=$('#toast');e.innerHTML=`<span>${esc(t)}</span>${undo?'<button id="undo">Hoàn tác</button>':''}`;e.classList.add('on');if(undo)$('#undo').onclick=()=>{e.classList.remove('on');undo()};clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('on'),undo?6000:3800)}
+function ask(title,text,yes,no,fn,danger=true){sheet(`<h2 class="t-heading">${title}</h2><p class="smoke gap1">${text}</p><div class="stack tight gap2"><button class="btn wide" data-close>${no}</button><button class="btn wide ${danger?'danger':'solid'}" id="yes">${yes}</button></div>`);$('#yes').onclick=e=>fn(e.target)}
+
+
 // Chạy một việc cần mạng: khóa nút, báo lỗi, không để bấm hai lần.
-async function act(fn,b){if(busy)return;busy=true;if(b)b.disabled=true;try{return await fn()}catch(e){if(e.kind==='out'){st=null;shut();render()}toast(e.kind?e.message:'Có lỗi lạ. Thử lại nha.');if(!e.kind)console.error(e)}finally{busy=false;if(b?.isConnected)b.disabled=false}}
+async function act(fn,b){if(busy)return;busy=true;if(b?.isConnected)b.disabled=true;
+ try{return await fn()}catch(e){if(e.kind==='out')return dropOut(e.message);toast(e.kind?e.message:'Có lỗi lạ. Thử lại nha.');if(!e.kind)console.error(e);
+  if(e.kind==='rule'&&tab==='train'&&S.ready)reload().then(()=>{if(!busy)render()}).catch(()=>{})}
+ finally{busy=false;if(b?.isConnected)b.disabled=false}}
+// Hết phiên hoặc đăng xuất: xóa sạch dữ liệu đang giữ.
+function dropOut(msg){shut();Object.assign(S,{ready:false,failed:'',me:null,group:null,places:[],posts:[],active:null,rest:null});cur=null;cache.clear();for(const u of URLS.values())URL.revokeObjectURL(u);URLS.clear();W.step='login';W.peek=undefined;tab='home';render(true);if(msg)toast(msg)}
+onNet=ok=>{if(S.net===ok)return;S.net=ok;setTimeout(()=>{if(S.ready&&!stage()&&tab==='home'&&!busy&&!sliding())hold()},60)};
 
-// ---- dữ liệu ----
-const toPost=r=>({id:r.id,who:r.user_id,ts:ts(r.started_at),end:ts(r.ended_at),min:r.forgot?0:Math.floor((ts(r.ended_at)-ts(r.started_at))/6e4),forgot:r.forgot,type:r.type,place:r.place,sets:r.sets,cap:r.caption,ch:r.ch||'',ev:r.evidence,verified:r.verified,ask:r.asked,votes:r.vouch,flags:r.flag,chalk:r.chalk,mine:r.mine,p0:r.photo0,p1:r.photo1});
-async function loadState(){const t=Date.now(),s=await rpc('my_state');off=ts(s.now)-(t+Date.now())/2;s.group?.members.forEach((m,i)=>{m.color=i%COLORS.length;if(m.id===s.me?.id)s.me.color=m.color});st=s;if(A()?.id!==jget('spell-sets')?.id)jset('spell-sets',null)}
-async function loadFeed(){posts=(await rpc('my_feed')).map(toPost)}
-async function reload(){await Promise.all([loadState(),loadFeed()]);render()}
-async function poll(){if(document.hidden||busy||!st?.group||$('#sheet').open||!['feed','group'].includes(tab))return;
- try{const old=JSON.stringify([posts,st.group]),seen=new Set(posts.map(p=>p.id));await Promise.all([loadState(),loadFeed()]);if(busy||JSON.stringify([posts,st.group])===old||!['feed','group'].includes(tab))return;hold();
-  const f=posts.find(p=>!seen.has(p.id)&&p.who!==st.me.id);if(f)toast(`${who(f.who)?.name||'Bạn mày'} vừa tập xong.`)}catch(e){if(e.kind==='out'){st=null;render()}}}
-setInterval(poll,2e4);
-function hold(){const y=scrollY,open=new Set([...$$('details[open]')].map(d=>d.dataset.id));render();$$('details').forEach(d=>d.open=open.has(d.dataset.id));scrollTo(0,y)}
-
-// ---- khung ----
-const evList=ev=>`<ul class="ev">${ev.map(e=>`<li class="${e.ok?'y':'n'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${e.ok?'M5 13l4 4L19 7':'M6 12h12'}"/></svg><span>${esc(e.label)}</span></li>`).join('')}</ul>`;
-const ICON={cam:'M4 10v4M7 7v10M17 7v10M20 10v4M7 12h10',feed:'M5 4h14v11H5zM5 19h9',group:'M9 5a3.500 3.500 0 1 0 .1 0M2 20q1-6 7-6t7 6M16 5.500a3 3 0 0 1 0 6M18 14.500q4 1 4 5.500',me:'M12 4a4 4 0 1 0 .1 0M4 21q1-7 8-7t8 7'};
-function nav(){$('#nav').innerHTML=[['cam','Tập'],['feed','Anh em'],['group','Nhóm'],['me','Tao']].map(([k,l])=>`<button data-tab="${k}" ${tab===k?'aria-current="page"':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>${l}</button>`).join('')}
-function go(t){tab=t;render();scrollTo(0,0)}
-function render(){run++;clearInterval(tick);stopCam();const inside=auth&&st?.me&&st.group&&!(invite()&&joinable());$('#nav').hidden=!inside;
- if(!SB.url)return void(view.innerHTML='<h1>Sắp mở</h1><p class="dim lead">Bản chơi cùng bạn bè chưa mở. Mày bấm thử bản mẫu trước nha.</p><a class="btn wide" href="thu/?demo=1">Mở bản mẫu</a>');
- if(!auth)return authPage();if(!st)return loading();if(!st.me)return namePage();if(!inside)return groupPage();
- nav();const a=A();({cam:!a?startPage:!a.ended_at?livePage:!a.forgot&&!a.shot_at&&!a.gaveup?challengePage:finishForm,feed,group,me:mePage})[tab]();hydrate()}
-const joinable=()=>!st.group||st.group.code!==invite();
-function loading(err){view.innerHTML=err?`<h1>Chưa tải được</h1><p class="dim lead">${esc(err)}</p><button class="btn wide" id="again">Thử lại</button>`:'<p class="dim lead" style="text-align:center;margin-top:40vh">Đang tải…</p>';if(err)$('#again').onclick=boot}
-const io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;io.unobserve(e.target);const i=e.target;photo(i.dataset.path).then(u=>{i.src=u}).catch(()=>{i.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'Chưa tải được ảnh'}))})}),{rootMargin:'600px'});
-const hydrate=()=>$$('img[data-path]').forEach(i=>io.observe(i));
-const img=(p,alt)=>`<img data-path="${esc(p)}" alt="${alt}">`,noimg='<div class="noimg">Không có ảnh</div>';
-
-// ---- vào app ----
-function authPage(){view.innerHTML=`<div class="gate"><h1>Spell Discipline</h1><p class="dim lead">${invite()?'Bạn mày rủ mày vào nhóm tập. Tạo tài khoản để vào.':'Hứa với anh em tập mấy buổi một tuần. Rồi giữ lời.'}</p>
- <form id="af"><label for="em">Email</label><input type="email" id="em" autocomplete="email" required><label for="pw">Mật khẩu</label><input type="password" id="pw" minlength="8" autocomplete="${signup?'new-password':'current-password'}" required>${signup?'<p class="dim sm" style="margin-top:6px">Ít nhất 8 ký tự. Chưa có nút quên mật khẩu, nên lưu lại nha.</p>':''}<button class="btn wide">${signup?'Tạo tài khoản':'Đăng nhập'}</button></form>
- <button class="link center" id="sw">${signup?'Tao có tài khoản rồi':'Tao chưa có tài khoản'}</button><a class="link center" href="thu/?demo=1">Xem bản mẫu</a></div>`;
- $('#sw').onclick=()=>{const v=$('#em').value;signup=!signup;render();$('#em').value=v};
- $('#af').onsubmit=e=>{e.preventDefault();act(async()=>{await sign(signup?'up':'in',$('#em').value.trim(),$('#pw').value);render();await reload()},$('#af button'))}}
-function namePage(){view.innerHTML=`<div class="gate"><h1>Anh em gọi mày là gì?</h1><form id="nf"><label for="nm">Tên</label><input type="text" id="nm" maxlength="20" autocomplete="nickname" required><button class="btn wide">Tiếp</button></form><button class="link center" data-out>Đăng xuất</button></div>`;
- $('#nf').onsubmit=e=>{e.preventDefault();act(async()=>{await rpc('set_name',{p_name:$('#nm').value});await reload()},$('#nf button'))}}
-function groupPage(){const c=invite();if(c)return joinPage(c);
- view.innerHTML=`<div class="gate"><h1>Lập nhóm tập</h1><p class="dim lead">Nhóm từ 3 người trở lên thì mới xác nhận giúp nhau được. Tối đa 12 người.</p><form id="gf"><label for="gn">Tên nhóm</label><input type="text" id="gn" maxlength="30" required><button class="btn wide">Tạo nhóm</button></form>
- <form id="cf"><label for="cd">Hoặc dán link mời của bạn mày</label><input type="text" id="cd" autocapitalize="off" autocomplete="off" required><button class="btn alt wide" style="margin-top:12px">Vào nhóm</button></form><button class="link center" data-out>Đăng xuất</button></div>`;
- $('#gf').onsubmit=e=>{e.preventDefault();act(async()=>{await rpc('create_group',{p_name:$('#gn').value});tab='group';await reload()},$('#gf button'))};
- $('#cf').onsubmit=e=>{e.preventDefault();const m=$('#cd').value.trim().match(/([a-z0-9]{12})$/);if(!m)return toast('Link này không đúng. Chép lại cả link nha.');location.hash=m[1]}}
-async function joinPage(c){view.innerHTML='<p class="dim lead" style="text-align:center;margin-top:40vh">Đang xem link mời…</p>';const r=run;let g;try{g=await rpc('peek_group',{p_code:c})}catch(e){if(r===run)loading(e.message);return}if(r!==run)return;
- const skip=()=>{history.replaceState(null,'',location.pathname);render()};
- view.innerHTML=!g?'<div class="gate"><h1>Link hết hạn</h1><p class="dim lead">Link mời này không còn dùng được. Xin bạn mày link mới.</p><button class="btn wide" id="sk">Để sau</button></div>':`<div class="gate"><h1>${esc(g.name)}</h1><p class="dim lead">${st.group?`Mày đang ở nhóm ${esc(st.group.name)}. Vào nhóm này thì phải rời nhóm cũ.`:`${g.size} người trong nhóm. Vào rồi thì anh em thấy ảnh, giờ tập và tên chỗ tập của mày, tính từ lúc vào.`}</p><button class="btn wide" id="jn">${st.group?'Rời nhóm cũ và vào':'Vào nhóm'}</button><button class="link center" id="sk">Để sau</button></div>`;
- $('#sk').onclick=skip;if(g)$('#jn').onclick=e=>act(async()=>{if(st.group){await rpc('leave_group');await loadState()}await rpc('join_group',{p_code:c});history.replaceState(null,'',location.pathname);tab='group';await reload()},e.target)}
-
-// ---- camera và vị trí ----
-function stopCam(){stream?.getTracks().forEach(t=>t.stop());stream=null}
-const camBox=label=>`<div class="frame"><video playsinline muted autoplay hidden></video><div class="nocam"><p>Đang mở camera…</p></div></div>
- <div class="shoot"><span></span><button class="shutter" aria-label="${label}"></button><button class="flip" aria-label="Đổi camera trước, sau"><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 14-3l2 2M20 3v5h-5M20 15a8 8 0 0 1-14 3l-2-2M4 21v-5h5"/></svg></button></div>`;
-async function openCam(cb){onPhoto=cb;$('.shutter').onclick=snap;$('.flip').onclick=()=>{facing=facing==='user'?'environment':'user';stopCam();run++;openCam(cb)};const r=run;
- try{if(!navigator.mediaDevices?.getUserMedia)throw 0;
-  const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280}},audio:false});
-  if(r!==run){s.getTracks().forEach(t=>t.stop());return}
-  stream=s;const v=$('.frame video');v.srcObject=s;v.hidden=false;v.classList.toggle('mirror',facing==='user');$('.nocam')?.remove();
- }catch{const e=$('.nocam');if(r===run&&e)e.innerHTML='<p>Chưa mở được camera trong app. Cho phép camera trong cài đặt trình duyệt rồi mở lại.</p><p class="dim sm">Vẫn bấm nút tròn để chụp bằng camera của máy được, nhưng buổi này sẽ không được xác thực.</p>'}
-}
-function shrink(src,w,h,mirror){const c=document.createElement('canvas');c.width=c.height=640;const x=c.getContext('2d'),m=Math.min(w,h);if(mirror){x.translate(640,0);x.scale(-1,1)}x.drawImage(src,(w-m)/2,(h-m)/2,m,m,0,0,640,640);return c.toDataURL('image/jpeg',.7)}
-function snap(){const v=$('.frame video');if(stream&&v.videoWidth)onPhoto(shrink(v,v.videoWidth,v.videoHeight,facing==='user'),true);else $('#file').click()}
-$('#file').onchange=e=>{const f=e.target.files[0],cb=onPhoto;e.target.value='';if(!f||!cb)return;const u=URL.createObjectURL(f),i=new Image;i.onload=()=>{const s=shrink(i,i.naturalWidth,i.naturalHeight);URL.revokeObjectURL(u);cb(s,false)};i.onerror=()=>{URL.revokeObjectURL(u);toast('Ảnh này không đọc được. Chụp lại tấm khác nha.')};i.src=u};
-const where=()=>new Promise((y,n)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>y(p.coords),e=>n(new Oops(e.code===1?'Cho phép vị trí trong cài đặt trình duyệt rồi thử lại.':'Chưa bắt được vị trí. Ra gần cửa rồi thử lại.','loc')),{enableHighAccuracy:true,timeout:15e3,maximumAge:0}):n(new Oops('Máy này không cho lấy vị trí.','loc')));
-async function locate(){const a=A();if(!a||locating)return;locating=true;paintPlace();paintEv();let name=null;
- try{const c=await where();name=await rpc('set_loc',{p_lat:c.latitude,p_lng:c.longitude,p_acc:c.accuracy});if(A()?.id!==a.id)return;const k=a.ended_at?'loc1':'loc0';A()[k]=c.accuracy;if(k==='loc0')A().place=name;ev=null}
- catch(e){toast(e.message)}finally{locating=false;paintPlace();paintEv()}
- if(name===''&&A()&&!A().ended_at&&A().loc0<=300&&st.places.length<3&&tab==='cam'&&!$('#sheet').open)askPlace()}
-function askPlace(){sheet(`<h2 style="margin-top:0">Lưu chỗ tập này?</h2><p class="dim">Anh em chỉ thấy tên mày đặt, không thấy bản đồ. Lưu được tối đa 3 chỗ.</p><label for="pn">Tên chỗ tập</label><input type="text" id="pn" maxlength="24" value="${st.places.length?'':'Phòng quen'}"><button class="btn" id="ps">Lưu chỗ này</button><button class="btn alt" data-close>Để sau</button>`);
- $('#ps').onclick=e=>{const n=$('#pn').value.trim();if(!n)return $('#pn').focus();act(async()=>{await rpc('save_place',{p_name:n});await loadState();shut();paintPlace()},e.target)}}
-function paintPlace(){const e=$('#place'),a=A();if(!e||!a)return;const early=now()-ts(a.started_at)<10*6e4;
- e.innerHTML=locating?'<span class="dim">Đang lấy vị trí…</span>':a.loc0!=null&&a.loc0<=300?`<span>${esc(a.place||'Chỗ mới, chưa lưu')}</span>${!a.place&&st.places.length<3?'<button class="link" id="sv">Lưu</button>':''}`:`<span>${a.loc0!=null?`Vị trí lệch tới ${Math.round(a.loc0)}m, chưa đủ chính xác`:'Chưa có vị trí'}</span>${early?'<button class="link" id="rl">Thử lại</button>':''}`;
- if($('#rl'))$('#rl').onclick=locate;if($('#sv'))$('#sv').onclick=askPlace}
-const push=()=>flush().catch(()=>{});
-
-// ---- 1. bắt đầu ----
-function startPage(){const s=stat(st.me),done=posts.some(p=>p.who===st.me.id&&counts(p)&&sameDay(p.ts,now()));
- view.innerHTML=`<div class="row"><h1 class="grow">${done?'Hôm nay xong rồi':'Bắt đầu buổi tập'}</h1><span class="dim sm">Tuần này ${s.n}/${s.promise}</span></div>
- ${camBox('Chụp để bắt đầu buổi tập')}<p class="dim how">Chụp một tấm ở chỗ tập để bắt đầu. Tập xong quay lại bấm kết thúc, đủ 30 phút thì buổi này được xác thực.</p>`;
- openCam((data,live)=>act(async()=>{const id=await rpc('start_session',{p_live:live});queue(path(id,0),data);draft={type:'push',cap:''};ev=null;await loadState();render();push();locate()},$('.shutter')))}
-// ---- 2. đang tập ----
-const clock=ms=>{const s=Math.max(0,Math.floor(ms/1e3)),h=Math.floor(s/3600),p=n=>String(n).padStart(2,'0');return (h?h+':':'')+p(Math.floor(s/60)%60)+':'+p(s%60)};
-const endNow=b=>act(async()=>{await rpc('end_session');ev=null;await loadState();shut();render();if(!A().forgot)locate()},b);
-function livePage(){const a=A(),t0=ts(a.started_at),MIN=st.min_secs*1e3,sets=setsOf(),l=sets.at(-1)||posts.filter(p=>p.who===st.me.id).flatMap(p=>p.sets)[0]||{};
- if(now()-t0>144e5){view.innerHTML=`<h1>Buổi này còn mở</h1><p class="dim lead">Mày bắt đầu lúc ${hm(t0)}, ${day(t0).toLowerCase()} mà chưa bấm kết thúc. Đóng lại rồi nhờ hai người trong nhóm xác nhận thì vẫn được tính.</p><button class="btn wide" id="close">Đóng buổi này</button>`;$('#close').onclick=e=>endNow(e.target);return}
- view.innerHTML=`<div class="live"><div class="pic mini">${img(path(a.id,0),'Ảnh đầu buổi')}</div><div class="grow"><b id="clock" class="num" role="timer"></b><span id="left" class="dim sm"></span></div></div>
- <div class="bar"><i id="prog"></i></div><div class="placeline sm" id="place"></div>${PUSH.on?'<p class="dim sm">Tới giờ mày hay tập xong sẽ có thông báo nhắc bấm kết thúc.</p>':'<button class="btn alt wide" style="margin-top:8px" data-remind>Nhắc tao bấm kết thúc</button>'}
- <h2>Ghi set</h2><div class="sets">${sets.map((s,i)=>`<div class="mem row"><b class="grow">${esc(s.lift)}</b><span class="num" style="font-size:21px">${s.kg}kg × ${s.reps}</span><button class="link" data-del="${i}" aria-label="Xóa set ${i+1}">Xóa</button></div>`).join('')||'<p class="dim sm">Không bắt buộc. Ghi để lần sau biết đường mà tăng tạ.</p>'}</div>
- <label for="lift">Bài tập</label><input type="text" id="lift" maxlength="24" placeholder="Bench press" value="${esc(l.lift)}">
- <div class="three two"><div><label for="kg">Kg</label><input type="number" id="kg" inputmode="decimal" min="0" max="999" step="any" value="${l.kg??''}"></div><div><label for="reps">Reps</label><input type="number" id="reps" inputmode="numeric" min="1" max="999" value="${l.reps??''}"></div><button class="btn alt" id="add">Thêm set</button></div>
- <button class="btn wide" id="end">Kết thúc buổi tập</button><button class="link center" id="drop">Hủy buổi này</button>`;
- paintPlace();const paint=()=>{const ms=now()-t0,ok=ms>=MIN;$('#clock').textContent=clock(ms);$('#left').textContent=ok?'Đủ giờ rồi, muốn kết thúc lúc nào cũng được':`Còn ${clock(MIN-ms+999)} nữa là đủ giờ`;$('#prog').style.width=Math.min(100,ms/MIN*100)+'%';if(ms>144e5)render()};paint();tick=setInterval(paint,1e3);
- $('#add').onclick=()=>{const lift=$('#lift').value.trim(),kg=Math.min(999,Math.max(0,parseFloat($('#kg').value)||0)),reps=Math.min(999,Math.round(parseFloat($('#reps').value)||0));if(!lift)return $('#lift').focus();if(reps<1)return $('#reps').focus();if(sets.length>=100)return toast('Ghi tối đa 100 set một buổi.');putSets([...sets,{lift,kg,reps}]);hold()};
- $$('[data-del]').forEach(b=>b.onclick=()=>{putSets(sets.filter((_,i)=>i!==+b.dataset.del));hold()});
- $('#drop').onclick=()=>{sheet('<h2 style="margin-top:0">Hủy buổi này?</h2><p class="dim">Ảnh đầu buổi và các set đã ghi sẽ mất.</p><button class="btn" id="yes">Hủy buổi</button><button class="btn alt" data-close>Tập tiếp</button>');$('#yes').onclick=e=>act(async()=>{await flush();await removePhotos([path(a.id,0)]);await rpc('delete_session',{p_id:a.id});shut();await reload()},e.target)};
- $('#end').onclick=e=>{const ms=now()-t0;if(ms>=MIN)return endNow(e.target);sheet(`<h2 style="margin-top:0">Mới ${Math.floor(ms/6e4)} phút</h2><p class="dim">Kết thúc bây giờ thì vẫn đăng được, nhưng buổi này không được xác thực và không tính vào tuần.</p><button class="btn" data-close>Tập tiếp</button><button class="btn alt" id="yes">Vẫn kết thúc</button>`);$('#yes').onclick=x=>endNow(x.target)}}
-// ---- 3. ảnh ngẫu nhiên ----
-function challengePage(){const a=A(),by=ts(a.ch_by),over=()=>now()>by;if(over())return missed();
- view.innerHTML=`<div class="row"><h1 class="grow">${esc(a.ch)}</h1><b class="num count" id="cd" role="timer"></b></div>${camBox('Chụp ảnh theo yêu cầu')}<p class="dim how">Anh em sẽ thấy cả yêu cầu lẫn ảnh, nên chụp cho đúng.</p>`;
- const paint=()=>{if(over()&&!busy)return render();$('#cd').textContent=Math.max(0,Math.ceil((by-now())/1e3))};paint();tick=setInterval(paint,250);
- openCam((data,live)=>act(async()=>{await rpc('take_shot',{p_live:live});queue(path(a.id,1),data);ev=null;await loadState();render()},$('.shutter')))}
-function missed(){const a=A(),more=a.tries<2;view.innerHTML=`<h1>Hết 60 giây</h1><p class="dim lead">${more?'Còn một lần nữa, với yêu cầu khác.':'Hết lượt chụp rồi. Buổi này vẫn đăng được nhưng chưa được xác thực.'}</p><button class="btn wide" id="nx">${more?'Chụp lần cuối':'Xem lại buổi tập'}</button>`;
- $('#nx').onclick=e=>more?act(async()=>{await rpc('retry_shot');await loadState();render()},e.target):(a.gaveup=true,render())}
-// ---- 4. đăng ----
-function paintEv(){const a=A(),e=$('#ev');if(!a?.ended_at||!e)return;const wait=locating||!ev,ok=ev?.every(x=>x.ok);
- $('#evh').textContent=wait?(locating?'Đang kiểm tra vị trí…':'Đang gửi ảnh…'):ok?'Đã xác thực':'Chưa xác thực';
- e.innerHTML=wait?'':evList(ev)+(!a.forgot&&a.loc0!=null&&a.loc0<=300&&!(a.loc1<=300&&a.loc1!=null)&&now()-ts(a.ended_at)<6e5?'<button class="link" id="rl2">Lấy lại vị trí</button>':'');$('#post').disabled=wait;if($('#rl2'))$('#rl2').onclick=locate;if(!locating&&!ev)check()}
-let checking=false;async function check(){if(checking)return;checking=true;let err;try{await flush();ev=await rpc('review')}catch(e){err=e}finally{checking=false}
- if(!err)return paintEv();if(err.kind==='out'){st=null;return render()}if($('#evh')){$('#evh').textContent='Chưa gửi được ảnh';$('#ev').innerHTML=`<p class="dim">${esc(err.message||'Thử lại nha.')} Ảnh vẫn nằm trong máy.</p><button class="link" id="rs">Gửi lại</button>`;$('#rs').onclick=()=>paintEv()}}
-function finishForm(){const a=A();
- view.innerHTML=`<div class="duo">${img(path(a.id,0),'Ảnh đầu buổi')}${a.shot_at?img(path(a.id,1),'Ảnh cuối buổi'):noimg}</div><h2 id="evh"></h2><div id="ev"></div>
- <label>Hôm nay tập gì</label><div class="chips">${Object.entries(TYPES).map(([k,l])=>`<button data-type="${k}" aria-pressed="${draft.type===k}">${l}</button>`).join('')}</div>
- <label for="cap">Nói gì với anh em</label><input type="text" id="cap" maxlength="60" placeholder="Bỏ trống cũng được" value="${esc(draft.cap)}"><button class="btn wide" id="post">Đăng cho anh em</button>`;
- $('#cap').oninput=e=>{draft.cap=e.target.value};paintEv();
- $$('[data-type]').forEach(b=>b.onclick=()=>{draft.type=b.dataset.type;$$('[data-type]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
- $('#post').onclick=e=>act(async()=>{const was=stat(st.me),ok=await rpc('publish',{p_type:draft.type,p_caption:draft.cap,p_sets:setsOf()});jset('spell-sets',null);tab='feed';st.active=null;await reload();scrollTo(0,0);const s=stat(st.me);
-  toast(!ok?'Đã đăng. Buổi này chưa được xác thực.':s.streak>was.streak?`Đủ ${s.promise} buổi. Streak ${s.streak} tuần.`:s.n>was.n?`Đã xác thực. Tuần này ${s.n}/${s.promise} buổi.`:'Đã xác thực. Mỗi ngày chỉ tính một buổi.')},e.target)}
-// ---- feed ----
-const best=p=>[...p.sets].sort((a,b)=>b.kg-a.kg)[0];
-const askedThisWeek=p=>posts.some(q=>q.who===st.me.id&&q.ask&&+weekStart(q.ts)===+weekStart(p.ts));
-const status=p=>p.verified?(p.flags>=2?'Bị báo ảnh không khớp':'Đã xác thực'):counts(p)?'Anh em đã xác nhận':p.ask?`Chờ xác nhận, ${p.votes}/2 người`:'Chưa xác thực';
-function feed(){const list=posts.filter(p=>who(p.who)).slice(0,30);
- view.innerHTML=`<h1 style="margin-bottom:18px">${esc(st.group.name)}</h1>`+(people().length<2?`<div class="empty"><p>Nhóm mới có mình mày. Rủ thêm người thì ở đây mới vui.</p><button class="btn" data-invite>Gửi link mời</button></div>`:'')+(list.map(p=>{const m=who(p.who),b=best(p),mine=p.who===st.me.id,I=k=>p['p'+k]?img(path(p.id,k,p.who),k?'Ảnh cuối buổi':'Ảnh đầu buổi'):noimg,has=k=>p.mine.includes(k);
- return `<article class="post"><div class="row">${av(m)}<div class="grow"><b>${esc(m.name)}</b><div class="dim sm">${day(p.ts)}, ${hm(p.ts)}${!p.forgot?' – '+hm(p.end):''}${p.place?', '+esc(p.place):''}</div></div>${mine?`<button class="link" data-rm="${p.id}">Xóa</button>`:''}</div>
- <div class="pic">${I(p.p1?1:0)}${p.p1&&p.p0?`<button class="inset" data-swap aria-label="Đổi ảnh đầu và cuối buổi">${I(0)}</button>`:''}${p.cap?`<div class="cap">${esc(p.cap)}</div>`:''}</div>
- <div class="stats"><div><b class="num">${TYPES[p.type]}</b><span>Buổi tập</span></div>${!p.forgot?`<div><b class="num">${p.min}</b><span>Phút</span></div>`:''}${b?`<div><b class="num">${b.kg}kg × ${b.reps}</b><span>${esc(b.lift)}</span></div>`:''}</div>
- <details data-id="${p.id}"><summary class="${counts(p)?'ok':'no'}">${status(p)}</summary>${evList(p.ev)}${p.ch?`<p class="dim sm">Yêu cầu cuối buổi: ${esc(p.ch)}</p>`:''}${p.flags?`<p class="dim sm">${p.flags} người báo ảnh không khớp. Đủ 2 người thì buổi này không tính.</p>`:''}${!mine&&p.verified?`<button class="link" data-v="flag" data-id="${p.id}">${has('flag')?'Bỏ báo ảnh không khớp':'Ảnh không khớp yêu cầu'}</button>`:''}</details>
- <div class="acts">${mine?`<button data-share="${p.id}">Lưu ảnh đăng story</button>${!p.verified&&!p.ask&&canAsk(p)&&!askedThisWeek(p)?`<button data-ask="${p.id}">Nhờ anh em xác nhận</button>`:''}${p.chalk?`<span class="dim sm tally">${p.chalk} người ném phấn</span>`:''}`:`${p.ask?`<button data-v="vouch" data-id="${p.id}" class="${has('vouch')?'on':''}">${has('vouch')?'Đã xác nhận':'Tao thấy nó tập thật'}</button>`:''}<button data-v="chalk" data-id="${p.id}" class="${has('chalk')?'on':''}">${has('chalk')?'Đã ném phấn':'Ném phấn'}${p.chalk?' · '+p.chalk:''}</button>`}</div></article>`}).join('')||(people().length>1?'<p class="dim">Chưa ai tập cả. Mày mở hàng đi.</p>':''))}
-// ---- nhóm ----
-const pips=s=>`<div class="pips" role="img" aria-label="${s.n} trên ${s.promise} buổi">${Array.from({length:Math.max(s.n,s.promise)},(_,i)=>`<i class="${i<s.n?(i>=s.promise?'o':'x'):''}"></i>`).join('')}</div>`;
-function group(){const left=7-weekday(now()),boss=st.group.owner===st.me.id,rows=people().map(p=>{const m={...p,name:p.id===st.me.id?'Mày':p.name};return {m,s:stat(m)}}).sort((a,b)=>(b.s.kept??-1)-(a.s.kept??-1)||b.s.streak-a.s.streak||b.s.n/b.s.promise-a.s.n/a.s.promise);
- view.innerHTML=`<h1>Ai giữ lời</h1><p class="dim" style="margin-top:4px">${left===1?'Hôm nay là ngày cuối tuần này':`Tuần này còn ${left} ngày, tính cả hôm nay`}</p><div style="margin-top:18px">${rows.map(({m,s})=>`<div class="mem row">${av(m)}<div class="grow"><b>${esc(m.name)}</b>${pips(s)}<span class="dim sm">${s.n}/${s.promise} buổi${s.streak?`, streak ${s.streak} tuần`:''}</span>${boss&&m.id!==st.me.id?`<br><button class="link" data-kick="${m.id}">Mời ra khỏi nhóm</button>`:''}</div><div class="pct"><b class="num">${s.kept==null?'Mới':s.kept+'%'}</b>${s.kept==null?'':'<span class="dim sm">giữ lời</span>'}</div></div>`).join('')}</div>
- ${people().length<12?'<button class="btn wide" data-invite>Gửi link mời</button>':''}<button class="link center" id="leave">Rời nhóm</button>
- <h2>Cách tính</h2><p class="dim">Mỗi người tự hứa số buổi một tuần. % giữ lời lấy từ 4 tuần đã xong, tính từ lúc vào nhóm. Chỉ buổi đã xác thực, hoặc được hai người xác nhận, mới tính. Mỗi ngày tính một buổi.</p>`;
- $('#leave').onclick=()=>{sheet('<h2 style="margin-top:0">Rời nhóm này?</h2><p class="dim">Anh em sẽ không thấy buổi tập của mày nữa. Buổi tập vẫn còn trong tài khoản của mày.</p><button class="btn" id="yes">Rời nhóm</button><button class="btn alt" data-close>Ở lại</button>');$('#yes').onclick=e=>act(async()=>{await rpc('leave_group');shut();tab='cam';await reload()},e.target)}}
-// ---- hồ sơ ----
-function mePage(){const s=stat({...st.me}),mine=posts.filter(p=>p.who===st.me.id),t=now(),start=addDays(weekStart(t),-21),next=st.me.promises.find(p=>p.from>ymd(weekStart(t))),want=next?.n||s.promise,top={};
- mine.forEach(p=>p.sets.forEach(q=>{const k=q.lift.toLowerCase();if(!top[k]||q.kg>top[k].kg)top[k]=q}));
- view.innerHTML=`<h1 style="margin-bottom:12px">${esc(st.me.name)}</h1><div class="stats hero"><div><b class="num">${s.streak}</b><span>Tuần giữ lời liên tiếp</span></div><div><b class="num">${s.n}/${s.promise}</b><span>Buổi tuần này</span></div><div><b class="num">${s.kept==null?'Mới':s.kept+'%'}</b><span>Giữ lời 4 tuần</span></div></div>
- <h2>Bốn tuần gần đây</h2><div class="cal">${Array.from({length:28},(_,i)=>{const d=addDays(start,i),ps=mine.filter(p=>sameDay(p.ts,d));return `<i class="${ps.some(counts)?'x':ps.length?'u':''} ${sameDay(d,t)?'t':''} ${+d>t?'f':''}">${d.getDate()}</i>`}).join('')}</div><p class="dim sm" style="margin-top:8px">Ô trắng là buổi được tính, ô viền là buổi chưa xác thực.</p>
- <h2>Tạ nặng nhất</h2>${Object.values(top).map(q=>`<div class="mem row"><b class="grow">${esc(q.lift)}</b><span class="num" style="font-size:22px">${q.kg}kg × ${q.reps}</span></div>`).join('')||'<p class="dim">Ghi set lúc tập, kỷ lục sẽ hiện ở đây.</p>'}
- <h2>Cam kết mỗi tuần</h2><div class="chips">${[2,3,4,5,6].map(n=>`<button data-promise="${n}" aria-pressed="${n===want}">${n} buổi</button>`).join('')}</div><p class="dim sm" style="margin-top:8px">${next?`Tuần này vẫn là ${s.promise} buổi. Từ tuần sau là ${next.n} buổi.`:mine.length?'Đổi thì tuần sau mới áp dụng.':'Chọn trước buổi đầu tiên. Sau đó đổi thì tuần sau mới áp dụng.'}</p>
- <h2>Nhắc bấm kết thúc</h2><p class="dim sm" style="margin-bottom:10px">Lần đầu sau 60 phút, quen rồi thì theo thời lượng mày hay tập. Chưa bấm thì 45 phút sau nhắc thêm một lần.</p><button class="btn alt wide" style="margin-top:0" data-remind>${PUSH.on?'Tắt nhắc trên máy này':'Bật nhắc trên máy này'}</button>
- <h2>Chỗ tập</h2>${st.places.map(p=>`<div class="mem row"><b class="grow">${esc(p.name)}</b><button class="link" data-place="${p.id}">Xóa</button></div>`).join('')||'<p class="dim">Chỗ tập được lưu lúc mày bắt đầu buổi đầu tiên.</p>'}
- <h2>Tài khoản</h2><button class="btn alt wide" style="margin-top:4px" data-out>Đăng xuất</button><button class="link center" id="wipe">Xóa tài khoản</button>`;
- $('#wipe').onclick=()=>{sheet('<h2 style="margin-top:0">Xóa tài khoản?</h2><p class="dim">Mọi ảnh, buổi tập và streak của mày sẽ bị xóa khỏi server, không lấy lại được.</p><button class="btn" id="yes">Xóa hết</button><button class="btn alt" data-close>Giữ lại</button>');$('#yes').onclick=e=>act(async()=>{const a=A();await flush();await removePhotos([...mine.flatMap(p=>[0,1].filter(k=>p['p'+k]).map(k=>path(p.id,k))),...(a?[path(a.id,0),path(a.id,1)]:[])]);await rpc('delete_me');signOut();st=null;shut();render();toast('Đã xóa tài khoản.')},e.target)}}
-
-async function share(id){const p=posts.find(x=>x.id===id);if(!p)return;await document.fonts.ready;const c=document.createElement('canvas');c.width=1080;c.height=1920;const x=c.getContext('2d');x.fillStyle='#1c211f';x.fillRect(0,0,1080,1920);
- const put=async(k,X,Y,z,r)=>{const i=new Image;i.src=await photo(path(p.id,k,p.who));await i.decode();x.save();x.beginPath();x.roundRect(X,Y,z,z,r);x.clip();x.drawImage(i,X,Y,z,z);x.restore()};
- if(p.p1||p.p0)await put(p.p1?1:0,60,250,960,90);if(p.p1&&p.p0){x.fillStyle='#1c211f';x.beginPath();x.roundRect(90,280,296,296,56);x.fill();await put(0,98,288,280,48)}
- const T=(s,X,Y,z,col='#f2f0e7')=>{x.fillStyle=col;x.font=`700 ${z}px "Barlow Condensed",sans-serif`;x.fillText(s,X,Y,960)},b=best(p),s=stat(st.me);
- T('Spell Discipline',60,185,64,'#f0b92f');T(p.cap||'Xong buổi '+TYPES[p.type],60,1340,84);T(`${TYPES[p.type]}${!p.forgot?`, ${p.min} phút`:''}`,60,1450,68,'#a9b1ab');if(b)T(`${b.lift} ${b.kg}kg × ${b.reps}`,60,1545,68,'#a9b1ab');T(`Tuần này ${s.n}/${s.promise} buổi`+(s.streak?`, streak ${s.streak} tuần`:''),60,1690,68);
+// ---- bài đăng ----
+const post=id=>S.posts.find(p=>p.id===id);
+function proofSheet(id){const p=post(id);if(!p)return;const m=who(p.who),st=statusOf(p),flag=p.mine.includes('flag');
+ sheet(`<h2 class="t-heading">${esc(st[2])}</h2><p class="t-small smoke">${esc(call(m))}, ${dayName(p.ts).toLowerCase()} lúc ${hm(p.ts)}${p.forgot?'':', '+p.min+' phút'}</p><div class="duo gap2"><div class="photo">${pic(p.p0,'Ảnh đầu buổi')}</div><div class="photo">${pic(p.p1,'Ảnh cuối buổi')}</div></div><div class="gap2">${evList(p.ev)}</div>${p.ch&&p.p1?`<p class="gap1"><span class="t-small smoke" style="display:block">Yêu cầu cuối buổi</span>${esc(p.ch)}</p>`:''}
+ ${p.sets.length?`<p class="gap1"><span class="t-small smoke" style="display:block">Set đã ghi</span>${p.sets.map(s=>`${esc(s.lift)} ${kgs(s.kg)}kg × ${s.reps}`).join('<br>')}</p>`:''}
+ ${p.flags?`<p class="t-small smoke gap1">${p.flags} người báo ảnh không khớp. Đủ 2 người thì buổi này không tính.</p>`:''}
+ <div class="stack tight gap2">${p.who!=='me'&&p.ask&&!p.mine.includes('vouch')&&!counts(p)?`<button class="btn solid wide" data-vouch="${id}">Tao thấy nó tập thật</button>`:''}${p.who!=='me'&&p.verified&&p.p1?`<button class="btn wide" data-flag="${id}">${flag?'Bỏ báo ảnh không khớp':'Ảnh không khớp yêu cầu'}</button>`:''}<button class="btn wide" data-close>Đóng</button></div>`)}
+function menuSheet(id){const p=post(id);if(!p)return;
+ sheet(p.who==='me'?`<h2 class="vh">Tùy chọn</h2><div class="rows"><button data-share="${id}">${ico('upload')}Lưu ảnh đăng story</button><button class="danger" data-rm="${id}">${ico('x')}Xóa buổi này</button></div>`:
+ `<h2 class="vh">Tùy chọn</h2><div class="rows">${p.verified&&p.p1?`<button data-flag="${id}">${ico('no')}<span class="grow">${p.mine.includes('flag')?'Bỏ báo ảnh không khớp':'Ảnh không khớp yêu cầu'}<span class="t-small smoke" style="display:block">Yêu cầu là: ${esc(p.ch)}</span></span></button>`:''}<button data-hide="${id}">${ico('x')}<span class="grow">Ẩn bài này<span class="t-small smoke" style="display:block">Chỉ ẩn trên máy này. Bài vẫn được tính như thường.</span></span></button></div>`)}
+// Bỏ phiếu: đổi ngay trên màn hình, server không chịu thì trả lại như cũ.
+const flip=(p,k)=>{const on=p.mine.includes(k),f={chalk:'chalk',flag:'flags',vouch:'votes'}[k];p.mine=on?p.mine.filter(x=>x!==k):[...p.mine,k];p[f]+=on?-1:1;return !on};
+const vote=(id,k,b,after)=>act(async()=>{const p=post(id);if(!p)return;const on=flip(p,k);hold();try{await rpc('vote',{p_id:id,p_kind:k,p_on:on})}catch(e){const q=post(id);if(q)flip(q,k);hold();throw e}shut();hold();after?.(post(id),on)},b);
+async function share(id){const p=post(id);await document.fonts.ready;const c=document.createElement('canvas');c.width=1080;c.height=1920;const x=c.getContext('2d');x.fillStyle='#0B090A';x.fillRect(0,0,1080,1920);
+ const s=stat(S.me),h=Math.min(1,s.n/s.promise),g=x.createRadialGradient(120,1980,0,120,1980,500+900*h);g.addColorStop(0,'#FFB038');g.addColorStop(.28,'#FF6D29');g.addColorStop(.6,'#453027');g.addColorStop(1,'rgba(11,9,10,0)');x.fillStyle=g;x.fillRect(0,0,1080,1920);
+ const put=async(path,X,Y,z,r)=>{const i=new Image;i.src=await photo(path);await i.decode();x.save();x.beginPath();x.roundRect(X,Y,z,z,r);x.clip();x.drawImage(i,X,Y,z,z);x.restore()};
+ if(p.p1||p.p0)await put(p.p1||p.p0,60,230,960,76);if(p.p1&&p.p0){x.fillStyle='#fff';x.beginPath();x.roundRect(94,264,272,272,54);x.fill();await put(p.p0,100,270,260,48)}
+ const T=(t,Y,z,w=600,wide='expanded',col='#fff')=>{x.fillStyle=col;x.font=`${w} ${z}px Archivo,sans-serif`;try{x.fontStretch=wide}catch{}x.fillText(t,60,Y,960)},b=[...p.sets].sort((a,b)=>b.kg-a.kg)[0];
+ T('Spell Discipline',160,46);T(p.cap||'Xong buổi '+TYPES[p.type].toLowerCase(),1310,66);T(TYPES[p.type]+(p.forgot?'':`, ${p.min} phút`),1392,44,500,'normal');if(b)T(`${b.lift} ${kgs(b.kg)}kg × ${b.reps}`,1456,44,500,'normal');
+ T(`${s.n}/${s.promise}`,1730,210);T('buổi tuần này'+(s.streak>1?`, ${s.streak} tuần liên tiếp`:''),1806,44,600,'normal');
  const blob=await new Promise(r=>c.toBlob(r,'image/png')),f=new File([blob],'spell-discipline.png',{type:'image/png'});
- if(navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}}
+ if(navigator.canShare?.({files:[f]})&&matchMedia('(pointer:coarse)').matches){try{return await navigator.share({files:[f]})}catch(e){if(e.name==='AbortError')return}}
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3);toast('Đã lưu ảnh story.')}
-async function sendInvite(){const url=location.origin+location.pathname+'#'+st.group.code;if(navigator.share&&matchMedia('(pointer:coarse)').matches){try{await navigator.share({title:'Spell Discipline',text:`Vào nhóm ${st.group.name} tập với tao`,url});return}catch(e){if(e.name==='AbortError')return}}
- sheet(`<h2 style="margin-top:0">Link mời vào ${esc(st.group.name)}</h2><p class="dim">Ai có link này đều vào được nhóm, nên chỉ gửi cho người quen.</p><input type="text" id="lk" readonly aria-label="Link mời" value="${esc(url)}" style="margin-top:12px"><button class="btn" id="cp">Chép link</button><button class="btn alt" data-close>Đóng</button>`);$('#cp').onclick=async()=>{try{await navigator.clipboard.writeText(url);shut();toast('Đã chép link mời.')}catch{$('#lk').select()}}}
+async function sendInvite(){const url=location.origin+location.pathname+'#'+S.group.code;if(navigator.share&&matchMedia('(pointer:coarse)').matches){try{return await navigator.share({title:'Spell Discipline',text:`Vào nhóm ${S.group.name} tập với tao`,url})}catch(e){if(e.name==='AbortError')return}}
+ sheet(`<h2 class="t-heading">Link mời vào ${esc(S.group.name)}</h2><p class="smoke gap1">Ai có link này đều vào được nhóm, nên chỉ gửi cho người quen. Nhóm tối đa 12 người.</p><div class="gap2">${field('lk','Link mời',`readonly value="${esc(url)}"`)}</div><div class="stack tight gap2"><button class="btn solid wide" id="cp">Chép link</button><button class="btn quiet wide" data-close>Đóng</button></div>`);$('#cp').onclick=async()=>{try{await navigator.clipboard.writeText(url);shut();toast('Đã chép link mời.')}catch{$('#lk').select();$('#cp').textContent='Đã chọn, giữ để chép'}}}
 function remind(b){if(PUSH.on)return act(async()=>{await PUSH.disable();hold();toast('Đã tắt nhắc trên máy này.')},b);
- if(PUSH.ios&&!PUSH.app)return sheet(`<h2 style="margin-top:0">Thêm app vào Màn hình chính</h2><p class="dim">iPhone chỉ cho app gửi thông báo khi mở từ Màn hình chính. Cần iOS 16.4 trở lên.</p><ol class="steps"><li>Mở trang này bằng Safari, bấm nút Chia sẻ.</li><li>Chọn "Thêm vào MH chính".</li><li>Mở app từ biểu tượng mới, đăng nhập lại.</li><li>Vào tab Tao, bấm "Bật nhắc trên máy này".</li></ol>${A()?'<p class="dim">Buổi đang tập vẫn còn, nhưng set đã ghi chỉ nằm ở đây.</p>':''}<button class="btn" data-close>Hiểu rồi</button>`);
+ if(PUSH.ios&&!PUSH.app)return sheet(`<h2 class="t-heading">Thêm app vào Màn hình chính</h2><p class="smoke gap1">iPhone chỉ cho app gửi thông báo khi mở từ Màn hình chính. Cần iOS 16.4 trở lên.</p><ol class="rows gap1">${['Mở trang này bằng Safari, bấm nút Chia sẻ.','Chọn "Thêm vào MH chính".','Mở app từ biểu tượng mới, đăng nhập lại.','Vào tab Tao, bật "Nhắc bấm kết thúc".'].map((t,i)=>`<li><b class="t-figure">${i+1}</b><span>${t}</span></li>`).join('')}</ol>${S.active?'<p class="t-small smoke gap1">Buổi đang tập vẫn còn, nhưng set đã ghi chỉ nằm ở đây.</p>':''}<button class="btn solid wide gap2" data-close>Hiểu rồi</button>`);
  if(!PUSH.can)return toast('Trình duyệt này không nhận thông báo được. Mở bằng Chrome hoặc Safari nha.');
- act(async()=>{await PUSH.enable();hold();toast('Đã bật. Tới giờ tao nhắc mày bấm kết thúc.')},b)}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
- if(d.tab)go(d.tab);
- else if(d.v){const p=posts.find(x=>x.id===d.id),on=!p.mine.includes(d.v);act(async()=>{await rpc('vote',{p_id:d.id,p_kind:d.v,p_on:on});await loadFeed();hold()},b)}
- else if(d.share)act(()=>share(d.share).catch(()=>{throw new Oops('Chưa tạo được ảnh. Bấm lại lần nữa.','x')}),b);
- else if(d.promise)act(async()=>{await rpc('set_promise',{p_n:+d.promise});await loadState();hold()},b);
- else if(d.place)act(async()=>{await rpc('delete_place',{p_id:d.place});await loadState();hold()},b);
- else if(d.ask)act(async()=>{await rpc('ask_vouch',{p_id:d.ask});await loadFeed();hold();toast('Đã nhờ. Đủ hai người xác nhận thì buổi này được tính.')},b);
- else if('invite' in d)sendInvite();
- else if('remind' in d)remind(b);
- else if('out' in d){if(A()||Object.keys(pending()).length){sheet('<h2 style="margin-top:0">Đăng xuất khi đang tập?</h2><p class="dim">Set đã ghi và ảnh chưa gửi trên máy này sẽ mất.</p><button class="btn" id="yes">Đăng xuất</button><button class="btn alt" data-close>Ở lại</button>');$('#yes').onclick=()=>{shut();signOut();st=null;signup=false;render()}}else{signOut();st=null;signup=false;render()}}
- else if(d.kick){const m=who(d.kick);sheet(`<h2 style="margin-top:0">Mời ${esc(m.name)} ra khỏi nhóm?</h2><p class="dim">Link mời cũ cũng hết hạn, muốn rủ người mới thì gửi link mới.</p><button class="btn" id="yes">Mời ra</button><button class="btn alt" data-close>Thôi</button>`);$('#yes').onclick=x=>act(async()=>{await rpc('kick',{p_user:d.kick});shut();await reload()},x.target)}
- else if(d.rm){sheet('<h2 style="margin-top:0">Xóa buổi này?</h2><p class="dim">Ảnh và số liệu mất luôn, tuần này cũng trừ đi buổi này.</p><button class="btn" id="yes">Xóa buổi</button><button class="btn alt" data-close>Giữ lại</button>');$('#yes').onclick=x=>act(async()=>{const p=posts.find(q=>q.id===d.rm);await removePhotos([0,1].filter(k=>p['p'+k]).map(k=>path(p.id,k)));await rpc('delete_session',{p_id:d.rm});shut();await reload()},x.target)}
- else if('swap' in d){const pic=b.parentElement,big=pic.firstElementChild,small=b.firstElementChild;pic.prepend(small);b.append(big)}
- else if('close' in d)shut()});
-document.addEventListener('visibilitychange',()=>{if(!st?.me||!st.group)return;const a=A(),cam=tab==='cam'&&(!a||(a.ended_at&&!a.shot_at&&!a.forgot&&!a.gaveup));if(cam&&!busy&&!$('#sheet').open){if(document.hidden){run++;stopCam()}else render()}else if(!document.hidden){push();poll()}});
-addEventListener('online',push);addEventListener('hashchange',()=>{shut();render()});
-async function boot(){render();if(!auth||!SB.url)return;loading();try{await reload();push();PUSH.init().then(()=>{if(PUSH.on&&(tab==='me'||(tab==='cam'&&A()&&!A().ended_at))&&!$('#sheet').open)hold()}).catch(()=>{})}catch(e){e.kind==='out'?render():loading(e.message)}}
+ act(async()=>{await PUSH.enable();shut();hold();toast('Đã bật. Tới giờ tao nhắc mày bấm kết thúc.')},b)}
+
+// ---- mọi nút bấm: tên trong data-... dẫn tới việc cần làm ----
+const ON={
+ tab:go,close:()=>$('#sheet').close(),member:memberSheet,proof:proofSheet,menu:menuSheet,
+ chalk:(v,b)=>vote(v,'chalk',b),
+ vouch:(v,b)=>vote(v,'vouch',b,p=>toast(counts(p)?`Đủ hai người. Buổi này của ${who(p.who)?.name||'bạn mày'} được tính.`:'Đã xác nhận. Còn thiếu một người nữa.')),
+ flag:(v,b)=>vote(v,'flag',b,(p,on)=>toast(on?(p.flags>1?'Đã báo. Đủ hai người nên buổi này không tính nữa.':'Đã báo. Đủ hai người thì buổi này không tính.'):'Đã bỏ báo.',on?()=>vote(v,'flag'):null)),
+ hide:v=>{S.hidden.push(v);jset('spell-hidden',S.hidden);shut();hold();toast('Đã ẩn bài này.',()=>{S.hidden=S.hidden.filter(x=>x!==v);jset('spell-hidden',S.hidden);hold()})},
+ unhide:()=>{S.hidden=[];jset('spell-hidden',null);hold();toast('Đã hiện lại các bài bị ẩn.')},
+ rm:v=>ask('Xóa buổi này?','Ảnh và số liệu mất luôn, tuần này cũng trừ đi buổi này.','Xóa buổi','Giữ lại',b=>act(async()=>{const p=post(v);await removePhotos([p.p0,p.p1].filter(Boolean));await rpc('delete_session',{p_id:v});await reload();shut();hold();toast('Đã xóa buổi tập.')},b)),
+ askfor:(v,b)=>{if(people().length<3)return toast('Nhóm cần ít nhất ba người thì mới xác nhận được.');act(async()=>{await rpc('ask_vouch',{p_id:v});await loadFeed();hold();toast('Đã nhờ. Đủ hai người xác nhận thì buổi này được tính.')},b)},
+ swap:(v,b)=>{const m=$('.main',b.parentElement),x=m.firstElementChild,y=b.firstElementChild;m.append(y);b.append(x)},
+ older:()=>{S.more+=5;hold()},share:(v,b)=>act(()=>share(v).then(shut,()=>{throw new Oops('Chưa tạo được ảnh. Bấm lại lần nữa.','x')}),b),
+ invite:sendInvite,
+ leave:()=>ask('Rời nhóm này?','Anh em sẽ không thấy buổi tập của mày nữa. Buổi tập vẫn còn trong tài khoản của mày.','Rời nhóm','Ở lại',b=>act(async()=>{await rpc('leave_group');await reload();shut();tab='home';render(true);toast('Đã rời nhóm.')},b)),
+ kick:v=>{const m=who(v);ask(`Mời ${esc(m.name)} ra khỏi nhóm?`,'Link mời cũ cũng hết hạn, muốn rủ người mới thì gửi link mới.','Mời ra','Thôi',b=>act(async()=>{await rpc('kick',{p_user:v});await reload();shut();hold();toast(`${m.name} đã ra khỏi nhóm.`)},b))},
+ month:v=>{month=Math.min(0,month+ +v);hold()},
+ promise:(v,b)=>act(async()=>{await rpc('set_promise',{p_n:+v});await loadState();hold()},b),
+ remind:(v,b)=>remind(b),
+ place:(v,b)=>act(async()=>{const n=S.places.find(p=>p.id===v)?.name;await rpc('delete_place',{p_id:v});await loadState();hold();toast(`Đã xóa ${n}.`)},b),
+ out:()=>{const f=()=>{signOut();dropOut()};S.active||Object.keys(pending()).length?ask('Đăng xuất khi đang tập?','Set đã ghi và ảnh chưa gửi trên máy này sẽ mất.','Đăng xuất','Ở lại',f):ask('Đăng xuất?','Buổi tập và chuỗi tuần vẫn còn khi mày đăng nhập lại.','Đăng xuất','Ở lại',f,false)},
+ wipe:()=>ask('Xóa tài khoản?','Mọi ảnh, buổi tập và chuỗi tuần của mày sẽ bị xóa khỏi server, không lấy lại được.','Xóa hết','Giữ lại',b=>act(async()=>{const a=S.active;await flush();await removePhotos([...mine().flatMap(p=>[p.p0,p.p1]),a?.p0,a&&photoPath(a.id,1)].filter(Boolean));await rpc('delete_me');signOut();dropOut();W.step='';render(true);toast('Đã xóa tài khoản.')},b)),
+ net:(v,b)=>S.ready?act(async()=>{await flush();await reload();hold();toast('Có mạng lại rồi.')},b):boot(),
+ // buổi tập
+ camok:()=>openCam(),flip:()=>{facing=facing==='user'?'environment':'user';openCam()},
+ loc:()=>{locate()},saveplace:askPlace,recheck:()=>{S.active.phase='';check()},relocate:()=>{locate();S.active.phase='';check()},
+ lift:v=>{pickLift(v);hold()},newlift:newLift,step:v=>{const [k,d]=v.split(',');cur[k]=Math.max(k==='reps'?1:0,Math.min(999,(parseFloat(cur[k])||0)+ +d));$('#'+k).value=cur[k];fit($('#'+k))},
+ add:()=>addSet(readSet()),again:()=>addSet({...S.active.sets.at(-1)}),
+ delset:v=>{const a=S.active,s=a.sets[v];a.sets.splice(v,1);saveDraft();hold();toast(`Đã xóa set ${s.lift} ${kgs(s.kg)} × ${s.reps}.`,()=>{if(S.active!==a||a.ended)return;a.sets.splice(v,0,s);saveDraft();hold()})},
+ rest:v=>{S.rest=+v?S.rest+v*1e3:null;hold()},
+ drop:()=>ask('Hủy buổi này?','Ảnh đầu buổi và các set đã ghi sẽ mất.','Hủy buổi','Tập tiếp',b=>act(async()=>{const a=S.active;await flush();await removePhotos([a.p0]);await rpc('delete_session',{p_id:a.id});cur=null;await reload();shut();go('home');toast('Đã hủy buổi tập.')},b)),
+ topost:()=>{S.active.step='post';saveDraft();render(true)},toresult:()=>{S.active.step='result';saveDraft();render(true)},
+ type:v=>{S.active.type=v;saveDraft();hold()},askswitch:()=>{S.active.ask=!S.active.ask;saveDraft();hold()},publish:(v,b)=>publish(b),
+ // vào app
+ w:v=>{const e=$('#we');if(e)W.email=e.value.trim();W.step=v;render(true)},wp:v=>{W.promise=Math.max(2,Math.min(6,W.promise+ +v));hold()},
+ swear:(v,b)=>act(async()=>{await rpc('set_promise',{p_n:W.promise});await loadState();W.step='';render(true)},b),
+ later:()=>{clearInvite();render(true)},enter:()=>{W.step='';go('home')},
+ join:(v,b)=>act(async()=>{const c=invite(),fresh=!S.group;if(S.group){await rpc('leave_group');await loadState()}await rpc('join_group',{p_code:c});clearInvite();await reload();inGroup(fresh);toast('Vào nhóm rồi. Chào anh em đi.')},b)};
+const clearInvite=()=>{history.replaceState(null,'',location.pathname);W.peek=undefined};
+const inGroup=fresh=>{W.step=fresh&&!mine().length&&!S.active?'first':'';tab='home';render(true)};
+async function peek(){const c=invite();try{const g=await rpc('peek_group',{p_code:c});if(invite()!==c)return;W.peek=g}catch(e){if(e.kind==='out')return dropOut(e.message);S.failed=e.message;S.ready=false}render()}
+const FORM={
+ up:f=>enterApp('up',f),in:f=>enterApp('in',f),
+ name:f=>act(async()=>{W.name=$('#wn').value.trim();await rpc('set_name',{p_name:W.name});W.step='promise';await loadState();render(true)},$('button',f)),
+ make:f=>act(async()=>{await rpc('create_group',{p_name:$('#wg').value});await reload();inGroup(true);toast('Nhóm lập xong rồi. Rủ người vào đi.')},$('button',f)),
+ paste:()=>{const m=$('#wl').value.trim().match(/([a-z0-9]{12})$/);if(!m)return toast('Link này không đúng. Chép lại cả link nha.');W.peek=undefined;location.hash=m[1]}};
+const enterApp=(kind,f)=>act(async()=>{W.email=$('#we').value.trim();await sign(kind,W.email,$('#wp').value);W.step='';S.ready=false;S.failed='';render(true);try{await reload()}catch(e){if(e.kind==='out')throw e;S.failed=e.message}render(true)},$('button',f));
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;for(const k in b.dataset)if(ON[k])return ON[k](b.dataset[k],b)});
+document.addEventListener('submit',e=>{const k=e.target.dataset.form;if(!k)return;e.preventDefault();FORM[k](e.target)});
+
+// ---- giữ dữ liệu mới ----
+async function poll(){if(document.hidden||busy||!S.ready||stage()||$('#sheet').open||!['home','group'].includes(tab))return;
+ const snap=()=>JSON.stringify([S.posts,S.group,S.active?.id,S.active?.ended]),old=snap(),had=new Set(S.posts.map(p=>p.id));
+ try{await reload();if(busy||sliding()||$('#sheet').open||!['home','group'].includes(tab)||snap()===old)return;hold();const f=S.posts.find(p=>!had.has(p.id)&&p.who!=='me'&&who(p.who));if(f)toast(`${who(f.who).name} vừa tập xong.`)}catch(e){if(e.kind==='out')dropOut(e.message)}}
+setInterval(poll,2e4);
+document.addEventListener('visibilitychange',()=>{if(!S.ready||stage())return;if(document.hidden){if(stream)stopCam();return}sendPhotos();if(usesCam()&&!busy&&asked('cam'))openCam();else poll()});
+addEventListener('online',()=>{sendPhotos();poll()});
+addEventListener('hashchange',()=>{shut();W.peek=undefined;const h=location.hash.slice(1);if(S.ready&&!stage()&&(SCREENS[h]||h==='live'))go(h==='live'?'train':h);else render(true)});
+async function boot(){S.failed='';render();if(!auth||!SB.url)return;try{await reload()}catch(e){if(e.kind==='out')return dropOut(e.message);S.failed=e.message;return render()}
+ const h=location.hash.slice(1);if(h==='live')tab=S.active?'train':'home';else if(SCREENS[h])tab=h;if(tab==='me')month=0;render(true);sendPhotos();
+ PUSH.init().then(()=>{if(PUSH.on&&(tab==='me'||atLive())&&!$('#sheet').open&&!sliding())hold()}).catch(()=>{})}
 boot();

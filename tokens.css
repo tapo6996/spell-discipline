@@ -1,0 +1,45 @@
+/* Spell Discipline: giá trị gốc. Bộ design system (../ds) được sinh ra từ file này. */
+:root{
+  /* màu */
+  --coal:#0B090A;                          /* Nền của mọi trang. */
+  --ash:#161316;                           /* Thẻ. Cũng là màu chữ trên nền cam. */
+  --ash-2:#211B1C;                         /* Mặt nổi trên thẻ: ô nhập, nút trung tính, chip. */
+  --ash-3:#322A2A;                         /* Mặt đang nhấn, rãnh trống của thanh tiến độ. */
+  --bark:#453027;                          /* Nhiệt chưa cháy: buổi chưa xác thực, viền trên vùng sáng. */
+  --scorch:#8C6452;                        /* Buổi có tập nhưng chưa xác thực: ô heatmap, ngày trong lịch, cột tuần. */
+  --cell:#2A2223;                          /* Ô heatmap ngày nghỉ. */
+  --cinder:#A8431A;                        /* Chân ngọn lửa, đoạn chuyển từ cam xuống nâu. Không dùng cho chữ. */
+  --ember:#FF6D29;                         /* Buổi đã được tính và nút chính. Chữ đặt lên trên dùng ash. */
+  --flame:#FFB038;                         /* Chỉ điểm nóng nhất: ngày đạt đủ lời hứa, tâm ngọn lửa. */
+  --smoke:#BABABA;                         /* Chữ phụ trên coal, ash, ash-2. */
+  --white:#FFFFFF;                         /* Chữ chính, số lớn, nút trắng. */
+  --alert:#FF5470;                         /* Lỗi và việc không lấy lại được. Luôn đi kèm biểu tượng hoặc chữ. */
+  --hairline:rgb(255 255 255 / 0.09);      /* Viền thẻ. */
+  --edge:rgb(255 255 255 / 0.42);          /* Viền điều khiển: ô nhập, chip chưa chọn. Đủ 3:1. */
+  --glass:rgb(26 21 22 / 0.62);            /* Nền kính của thanh tab và rãnh trượt. */
+  /* khoảng cách */
+  --space-1:4px;                           /* Khe giữa ô heatmap, giữa số và đơn vị. */
+  --space-2:8px;                           /* Khe giữa chip, giữa thẻ nhỏ. */
+  --space-3:12px;                          /* Khe trong một nhóm. */
+  --space-4:16px;                          /* Lề trang và lề trong thẻ. */
+  --space-5:24px;                          /* Khe giữa hai nhóm khác nhau. */
+  --space-6:32px;                          /* Khe trước tiêu đề phần mới. */
+  /* bo góc */
+  --radius-tile:20px;                      /* Ô số, ảnh lồng, ô nhập. */
+  --radius-card:28px;                      /* Thẻ, ảnh trong feed, tấm trượt lên. */
+  --radius-pill:999px;                     /* Nút, chip, thanh trượt, thanh tab. */
+  --radius-cell:6px;                       /* Ô heatmap. */
+  /* chiều cao chạm */
+  --size-tap:44px;                         /* Nhỏ nhất cho mọi thứ bấm được. */
+  --size-button:54px;                      /* Nút chính và ô nhập. */
+  --size-slide:72px;                       /* Thanh trượt. */
+  /* bóng */
+  --lift:0 18px 44px rgb(0 0 0 / 0.55);    /* Tấm trượt lên, thanh tab, toast. */
+  /* chuyển động */
+  --press:120ms;                           /* Nhấn nút. */
+  --slide-in:280ms;                        /* Tấm trượt lên, toast. */
+  --heat-move:900ms;                       /* Nhiệt tăng hoặc giảm. */
+  --ease:cubic-bezier(.2,.7,.2,1);         /* Đường cong duy nhất. */
+  /* chữ */
+  --font-sans:"Archivo","Helvetica Neue",Arial,sans-serif; /* Một họ chữ, đổi độ rộng để tạo cấp bậc. */
+}
